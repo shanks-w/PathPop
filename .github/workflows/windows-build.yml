@@ -1,0 +1,70 @@
+name: Windows Build & Test
+
+on:
+  push:
+    branches: [ main, "feat/**" ]
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-build.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run unit tests
+        run: dotnet test tests/PathPop.Tests/PathPop.Tests.csproj --configuration Release --verbosity normal
+
+      - name: Publish single-file win-x64
+        run: >
+          dotnet publish src/PathPop.Windows/PathPop.Windows.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -o publish/win-x64
+
+      - name: Publish single-file win-arm64
+        run: >
+          dotnet publish src/PathPop.Windows/PathPop.Windows.csproj
+          -c Release
+          -r win-arm64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -o publish/win-arm64
+
+      - name: Package artifacts & SHA256SUMS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item publish/win-x64/PathPop.exe dist/PathPop-win-x64.exe
+          Copy-Item publish/win-arm64/PathPop.exe dist/PathPop-win-arm64.exe
+          Get-FileHash dist/PathPop-win-x64.exe, dist/PathPop-win-arm64.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } |
+            Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: PathPop-Windows
+          path: windows/dist/*
