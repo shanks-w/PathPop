@@ -10,7 +10,7 @@ PathPop 把这几步缩短为一个动作：**直接在 Agent 对话中选中它
 
 它只定位并高亮，不会打开文件。
 
-**[下载安装包](https://github.com/shanks-w/PathPop/releases/latest)** · macOS 14.0+ · Apple 芯片 / Intel · 免费开源
+**[下载安装包](https://github.com/shanks-w/PathPop/releases/latest)** · macOS 14.0+（Apple 芯片 / Intel）· Windows（x64 / ARM64，详见 [Windows 版说明](windows/README.md)）· 免费开源
 
 ## 看看效果
 
@@ -46,6 +46,14 @@ file:///Users/yourname/Documents/project%20notes.txt
 > PathPop 定位的是你这台 Mac 上真实存在的文件。它不会下载远程文件，也不能把其他电脑或云端环境中的路径变成本机文件。
 
 ## 下载与安装
+
+### Windows
+
+1. 打开 [GitHub Releases](https://github.com/shanks-w/PathPop/releases/latest)，下载单文件绿色版 `PathPop-win-x64.exe`（ARM64 电脑下载 `PathPop-win-arm64.exe`）。
+2. 双击直接运行，图标会常驻系统托盘（默认快捷键 `Ctrl+Alt+R`，无需安装运行库）。
+3. 首次运行如触发 Windows SmartScreen 提示，确认来源后点击「更多信息 → 仍要运行」即可。更多说明见 [Windows 版文档](windows/README.md)。
+
+### macOS
 
 无需 Xcode，也不用自己构建。
 
