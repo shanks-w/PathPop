@@ -1,16 +1,17 @@
-name: Windows Build & Test
+name: Windows Build & Release
 
 on:
   push:
     branches: [ main, "feat/**" ]
-    paths:
-      - "windows/**"
-      - ".github/workflows/windows-build.yml"
+    tags: [ "v*" ]
   pull_request:
     paths:
       - "windows/**"
       - ".github/workflows/windows-build.yml"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -68,3 +69,43 @@ jobs:
         with:
           name: PathPop-Windows
           path: windows/dist/*
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release download v1.0.0 -p "PathPop-1.0.0-universal.dmg" -D dist
+          Get-FileHash dist/PathPop-1.0.0-universal.dmg, dist/PathPop-win-x64.exe, dist/PathPop-win-arm64.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } |
+            Set-Content -Encoding ascii dist/SHA256SUMS
+
+          $notes = @"
+          ## 更新内容
+
+          ### 新增 Windows 原生托盘版本
+          - **单文件绿色版**（免装 .NET 运行库）：提供 ``PathPop-win-x64.exe`` 和 ``PathPop-win-arm64.exe``。
+          - **只定位高亮，不打开或执行文件**：使用 Shell32 ``SHOpenFolderAndSelectItems``，在资源管理器中精准高亮目标文件（``.bat`` / ``.ps1`` / ``.exe`` 安全可控）。
+          - **支持 Windows 常见路径**：盘符路径（``C:\...`` / ``C:/...``）、``~\``、``%USERPROFILE%\``、本地 WSL 路径（``\\wsl$\...`` / ``\\wsl.localhost\...``）、``file:///C:/...``，以及 ``:行号:列号`` / ``(行号,列号)`` 确认机制。
+          - **默认不改写剪贴板**：优先通过 Windows UI Automation 无感读取选区（无需授权）；遇到不支持 UIA 的应用，既可手动复制后使用托盘「从剪贴板定位路径」，也可按需在托盘菜单勾选「允许剪贴板兜底」。
+          - **默认全局快捷键**：``Ctrl+Alt+R``，支持托盘内自定义录制。
+          - **支持 ``pathpop://reveal?path=...`` 协议**：首次启动自动完成当前用户级注册（免管理员权限）。
+
+          ### macOS
+          - 继续提供通用安装包 ``PathPop-1.0.0-universal.dmg``（Apple 芯片 / Intel，macOS 14.0+）。
+
+          ---
+
+          ### 下载校验
+          所有安装包均附带 ``SHA256SUMS``。首次运行未签名安装包如遇系统安全提示（macOS Gatekeeper / Windows SmartScreen），确认来源为本仓库 Releases 后允许运行即可。
+          "@
+
+          gh release create $tag `
+            --title "PathPop $tag · 新增 Windows 支持（macOS + Windows 直接下载）" `
+            --notes $notes `
+            dist/PathPop-win-x64.exe `
+            dist/PathPop-win-arm64.exe `
+            dist/PathPop-1.0.0-universal.dmg `
+            dist/SHA256SUMS
