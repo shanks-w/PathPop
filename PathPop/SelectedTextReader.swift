@@ -46,12 +46,41 @@ final class SelectedTextReader {
 }
 
 struct AccessibilitySelectedTextSource: SelectedTextSource {
+    private static let manualAccessibilityAttribute = "AXManualAccessibility" as CFString
+    private static let selectedTextMarkerRangeAttribute = "AXSelectedTextMarkerRange"
+    private static let stringForTextMarkerRangeAttribute = "AXStringForTextMarkerRange" as CFString
+    private static let manualAccessibilityRetryCount = 5
+    private static let manualAccessibilityRetryDelay: TimeInterval = 0.035
+
     var isTrusted: Bool { AccessibilityPermission.isTrusted() }
     var frontmostPID: pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
 
     func selectedText(in pid: pid_t) -> Result<String, SelectedTextReader.Failure> {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.3)
+
+        let initial = readSelection(from: app, expectedPID: pid)
+        guard initial == .failure(.selectionUnavailable) else { return initial }
+
+        // Chromium / Electron apps (e.g. Grok Bot, VS Code, Cursor, Chrome) keep their
+        // accessibility tree disabled by default until AXManualAccessibility is requested.
+        // Enable it lazily only when the normal read reports selectionUnavailable.
+        guard AXUIElementSetAttributeValue(app, Self.manualAccessibilityAttribute, kCFBooleanTrue) == .success else {
+            return initial
+        }
+
+        for _ in 0..<Self.manualAccessibilityRetryCount {
+            Thread.sleep(forTimeInterval: Self.manualAccessibilityRetryDelay)
+            guard frontmostPID == pid else { return .failure(.frontmostAppChanged) }
+            let retry = readSelection(from: app, expectedPID: pid)
+            if retry != .failure(.selectionUnavailable) {
+                return retry
+            }
+        }
+        return .failure(.selectionUnavailable)
+    }
+
+    private func readSelection(from app: AXUIElement, expectedPID pid: pid_t) -> Result<String, SelectedTextReader.Failure> {
         guard let focused = attribute(kAXFocusedUIElementAttribute, of: app),
               CFGetTypeID(focused) == AXUIElementGetTypeID() else {
             return .failure(.selectionUnavailable)
@@ -65,21 +94,34 @@ struct AccessibilitySelectedTextSource: SelectedTextSource {
         if attribute(kAXSubroleAttribute, of: element) as? String == kAXSecureTextFieldSubrole {
             return .failure(.selectionUnavailable)
         }
+        var sawEmptySelection = false
         if let text = attribute(kAXSelectedTextAttribute, of: element) as? String {
-            return .success(text)
+            if !text.isEmpty { return .success(text) }
+            sawEmptySelection = true
+        }
+
+        // Chromium / Electron / WebKit web areas often expose selection via text markers.
+        if let markerRange = attribute(Self.selectedTextMarkerRangeAttribute, of: element) {
+            var selected: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(element, Self.stringForTextMarkerRangeAttribute,
+                                                          markerRange, &selected) == .success,
+               let text = selected as? String {
+                if !text.isEmpty { return .success(text) }
+                sawEmptySelection = true
+            }
         }
 
         // Some text controls expose only a selected range. Never return the whole
         // AXValue when there is no selection, and never search unrelated controls.
         guard let rangeValue = attribute(kAXSelectedTextRangeAttribute, of: element),
               CFGetTypeID(rangeValue) == AXValueGetTypeID() else {
-            return .failure(.selectionUnavailable)
+            return .failure(sawEmptySelection ? .noText : .selectionUnavailable)
         }
         let axRange = rangeValue as! AXValue
         var range = CFRange()
         guard AXValueGetType(axRange) == .cfRange,
               AXValueGetValue(axRange, .cfRange, &range), range.location >= 0, range.length >= 0 else {
-            return .failure(.selectionUnavailable)
+            return .failure(sawEmptySelection ? .noText : .selectionUnavailable)
         }
         guard range.length > 0 else { return .failure(.noText) }
         var selected: CFTypeRef?
